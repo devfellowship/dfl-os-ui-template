@@ -41,8 +41,24 @@ async function loadPty(): Promise<PtyModule | null> {
   return ptyModule;
 }
 
+/**
+ * A terminal id is client-minted, so it must be bounded here.
+ *
+ * The bound is DELIBERATELY looser than the session-id validator in
+ * sessions.ts. A session id becomes a filesystem path, so it is pinned to the
+ * exact UUID shape the server mints. A terminal id never reaches the
+ * filesystem: it becomes a Map key and the tail of a tmux session name
+ * (`dflos-ui-<id>`).
+ *
+ * The two rules:
+ *   * 64 characters. The SPA mints `crypto.randomUUID()`, which is 36. A bound
+ *     of 32 rejected every real client and the panel hung forever (2026-08-26).
+ *     The extra room lets a fork prefix the id without another silent break.
+ *   * `[A-Za-z0-9_-]` only. tmux gives `.` and `:` a meaning inside a target
+ *     (`session:window.pane`), and `/` would make the id look like a path.
+ */
 export function isValidTermId(id: unknown): id is string {
-  return typeof id === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(id);
+  return typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id);
 }
 
 function hasTmux(): boolean {

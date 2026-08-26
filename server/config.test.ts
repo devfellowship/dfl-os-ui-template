@@ -4,7 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CONFIG_FILENAME, configuredLane, laneFromDriverName, parseConfiguredLane, resolveHarness } from './config.js';
+import {
+  CONFIG_FILENAME,
+  configuredLane,
+  laneFromDriverName,
+  parseConfiguredLane,
+  resolveHarness,
+  resolveStateDir,
+} from './config.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = fs.readFileSync(path.join(HERE, 'fixtures', CONFIG_FILENAME), 'utf8');
@@ -121,7 +128,7 @@ describe('resolveHarness', () => {
   });
 
   it('reads the lane from the config file when the env var is unset', () => {
-    // This is the amb-hq case: DFLOS_LLM_DRIVER is set nowhere on that box, and
+    // The real-install case: DFLOS_LLM_DRIVER is set nowhere on that box, and
     // the probe alone answered every turn from the openrouter lane.
     const home = box({ [CONFIG_FILENAME]: FIXTURE, [`${DRIVERS}/codex.py`]: '', [`${DRIVERS}/openrouter.py`]: '' });
     expect(resolveHarness(home).driver).toBe('codex');
@@ -139,5 +146,38 @@ describe('resolveHarness', () => {
   it('still finds the only installed driver when the preferred lane is missing', () => {
     const home = box({ [CONFIG_FILENAME]: FIXTURE, [`${DRIVERS}/openrouter.py`]: '' });
     expect(resolveHarness(home).driver).toBe('openrouter');
+  });
+});
+
+describe('resolveStateDir', () => {
+  it('takes the preferred directory under DFLOS_HOME and reports no fallback', () => {
+    const home = box({});
+    const resolved = resolveStateDir(home);
+    expect(resolved.dir).toBe(path.join(home, '.memory', 'ui'));
+    expect(resolved.fallback).toBe(false);
+    expect(resolved.reason).toBeNull();
+    expect(fs.existsSync(resolved.dir)).toBe(true);
+  });
+
+  it('falls back to HOME and NAMES the reason when the preferred path is unusable', () => {
+    // A regular file at .memory blocks every path below it, for every user.
+    // This is the deterministic stand-in for the real defect, which is a
+    // parent directory that the service user cannot traverse.
+    const home = box({ '.memory': 'not a directory' });
+    const fakeHome = box({});
+    vi.stubEnv('HOME', fakeHome);
+
+    const resolved = resolveStateDir(home);
+
+    expect(resolved.fallback).toBe(true);
+    expect(resolved.dir).toBe(path.join(fakeHome, '.dflos-ui'));
+    expect(resolved.preferred).toBe(path.join(home, '.memory', 'ui'));
+    expect(resolved.reason).toBeTruthy();
+    expect(fs.existsSync(resolved.dir)).toBe(true);
+  });
+
+  it('never throws, so a box with no writable DFLOS_HOME still starts', () => {
+    vi.stubEnv('HOME', box({}));
+    expect(() => resolveStateDir(box({ '.memory': 'not a directory' }))).not.toThrow();
   });
 });

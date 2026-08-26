@@ -25,6 +25,13 @@ Type=simple
 # ~/.dflos-ui when it is not. A change of User= therefore moves the transcript
 # directory, and the old sessions disappear from the UI. Keep the user stable,
 # or give it write access to $DFLOS_HOME/.memory/ui.
+#
+# A NON-ROOT user on a box that already runs a root bridge meets three silent
+# ownership traps. Read "Running as a non-root service user" in the root
+# README.md and run the checklist there BEFORE the first start. In short:
+#   * $DFLOS_HOME/.memory/ui             must be writable  -> the session list.
+#   * $DFLOS_HOME/.memory/harness/codex-threads  writable   -> the agent memory.
+#   * $DFLOS_HOME/.memory                must be traversable by this user.
 User=dflos-ui
 Group=dflos-ui
 
@@ -38,6 +45,14 @@ EnvironmentFile=/etc/dflos-ui/dflos-ui.env
 # Root of the DFLOS install this bridge talks to. The bridge reads
 # $DFLOS_HOME/dflos.config.yaml to select the LLM lane.
 Environment=DFLOS_HOME=/opt/dflos
+
+# Give this bridge its OWN codex home when another bridge on the box runs the
+# codex lane as a DIFFERENT user. codex rewrites auth.json on every token
+# refresh, as the user that runs the refresh, so a shared CODEX_HOME locks one
+# of the two users out. It looks correct on day one and it fails hours later.
+# The alternative is to run both bridges as the same user. A separate home needs
+# its own login.
+# Environment=CODEX_HOME=/opt/dflos-ui/.codex
 
 # The compiled entrypoint. `npm run build` writes it. Do NOT use `npm start`
 # here: an extra npm process adds a signal hop between systemd and the server.

@@ -3,7 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { ALLOW_REMOTE, HOST, PORT, isLoopback, resolveHarness } from './config.js';
+import { ALLOW_REMOTE, HOST, PORT, isLoopback, resolveHarness, resolveStateDir } from './config.js';
 import { isAllowedHost, isAllowedOrigin } from './origin.js';
 import { resolveDistRoot, resolveStatic } from './static-path.js';
 import { terminalStatus } from './terminals.js';
@@ -105,11 +105,24 @@ async function main(): Promise<void> {
 
   const harness = resolveHarness();
   const term = await terminalStatus();
+  const state = resolveStateDir();
 
   server.listen(PORT, HOST, () => {
     console.log(`[dflos-ui] http://${HOST}:${PORT}`);
     console.log(`[dflos-ui] harness: ${harness.cmd ?? 'NOT FOUND — set DFLOS_HARNESS_CMD'}`);
     console.log(`[dflos-ui] terminal: ${term.enabled ? 'on' : `off (${term.reason})`}`);
+    console.log(`[dflos-ui] state: ${state.dir}${state.fallback ? ' (FALLBACK)' : ''}`);
+    // The fallback keeps a dev box running, but on a service install it means
+    // the service user cannot reach $DFLOS_HOME/.memory. The session list then
+    // looks empty rather than broken, so the only warning is this one.
+    if (state.fallback) {
+      console.warn(
+        `[dflos-ui] WARNING: ${state.preferred} is not usable (${state.reason}).\n` +
+          `           Transcripts go to the HOME of this user instead, so earlier sessions disappear\n` +
+          `           from the list. Give the service user write access to that directory, and the\n` +
+          `           traverse bit on its parent, then restart.`,
+      );
+    }
   });
 }
 
