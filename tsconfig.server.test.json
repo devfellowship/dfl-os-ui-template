@@ -11,6 +11,6 @@
     "declarationMap": false,
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.server.test.tsbuildinfo"
   },
-  "include": ["server", "shared"],
+  "include": ["server", "shared", "scripts"],
   "exclude": []
 }

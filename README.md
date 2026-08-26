@@ -134,8 +134,9 @@ two complete recipes.
 ## Deploy on a DFLOS box
 
 The Quickstart above assumes a developer machine. A real DFLOS box is different.
-This section records what a real one gave us. We measured every fact below on
-the AMB HQ box on 2026-08-26. That box runs DFLOS at `/opt/dflos`.
+This section records what the first production install of this template gave
+us. Every fact below is measured on a real DFLOS box that installs DFLOS at
+`/opt/dflos`.
 
 `deploy/` holds a reference systemd unit and the install steps.
 
@@ -147,10 +148,10 @@ toolchain. The measured box had Node `v24.19.0`, npm `11.17.0`, `python3` and
 
 | Package | Why the bridge wants it | What you lose without it |
 | --- | --- | --- |
-| Node `>=20.19` | Runs the bridge and builds the SPA | Everything |
-| `python3` | The harness driver is a Python CLI | Every chat turn |
-| `make`, `g++` | `node-pty` is a native module and it compiles at install | The terminal panel |
-| `tmux` | The shell attaches to a named tmux session | The shell dies on a browser reload |
+| Node `>=20.19` | Runs the bridge and builds the SPA | Everything. The build stops too |
+| `python3` | The harness driver is a Python CLI | Every chat turn. The bridge answers `⚠️` |
+| `make`, `g++` | `node-pty` is a native module and it compiles at install | The terminal panel. It disables itself and it names the reason in the start log |
+| `tmux` | The shell attaches to a named tmux session | The shell on each browser reload. A reload starts a new shell, and the work in the old one is gone |
 
 Install them first:
 
@@ -171,10 +172,129 @@ install is NOT evidence that the terminal works. Read the start log instead:
 
 Install `build-essential`, then run `npm ci` again, to repair it.
 
+**`npm ci` no longer runs the install script of a dependency.** npm 11.17 holds
+those scripts behind `allow-scripts`. `esbuild` and `node-pty` both print the
+warning during a normal install. Both packages work anyway today: `node-pty`
+1.1.0 ships a prebuilt `pty.node`, and the esbuild binary arrives inside the
+`@esbuild/linux-x64` package. **That is luck, and not design.** A later npm, or
+a release with no prebuild for your platform, breaks the terminal panel on a box
+that had a working one.
+
+The start log cannot tell you which of the two happened. `terminal: off` reads
+the same for a panel you disabled on purpose and for a panel with a broken
+native module. So assert the install instead of trusting the exit code:
+
+```bash
+npm run doctor
+```
+
+`scripts/check-install.mjs` loads `node-pty` in a real Node process, and it runs
+the esbuild binary. It separates the three states: *not installed* is a warning,
+*installed but it does not load* is a failure with a repair command, and *absent
+after `npm ci --omit=dev`* is normal. It exits 1 only on a failure. It also
+reports Node, `python3` and `tmux`. Run it after each `npm ci`.
+
+`npm run verify` does NOT run this check, on purpose. `verify` tests the source
+of this repository, and it must pass on a workstation with no build toolchain.
+`doctor` tests the box.
+
 **`tmux` also fails quietly**, and in the other direction. The bridge starts a
 plain `$SHELL` when `tmux` is absent. The panel looks correct. The shell dies on
 the next browser reload, and the work in it dies with it. With `tmux` the bridge
 runs `tmux new-session -A`, so a reload attaches to the same shell.
+
+### Running as a non-root service user
+
+The terminal panel spawns a shell, and that shell holds every permission of the
+user that runs the bridge. So a real install runs the bridge as a dedicated
+non-root user. The reference unit does this.
+
+A DFLOS box usually runs its telegram or whatsapp bridge as `root`. The files
+that all bridges share therefore belong to `root` already. A new non-root user
+then meets three ownership traps.
+
+🚨 **All three traps degrade the product. None of them prints an error.** The
+page loads. The answers come back. The defect looks like a model problem for
+hours. That silence is the whole cost, so check the three before you call the
+install done.
+
+| Trap | The symptom you see | The cause |
+| --- | --- | --- |
+| `$DFLOS_HOME/.memory/harness/codex-threads` is not writable | The agent forgets the previous turn, on every turn | The driver cannot persist the thread id, so it opens a new thread |
+| `$DFLOS_HOME/.memory` is not traversable | The session list is empty, and it stays empty | `stateDir()` falls back to the HOME of the service user |
+| One `CODEX_HOME` for two service users | The bridge stops to answer, hours after a correct install | A token refresh rewrote `auth.json` for one user only |
+
+#### 1. The thread directory must be writable
+
+The harness driver keeps the continuity of a conversation in one file per
+session key, under `$DFLOS_HOME/.memory/harness/codex-threads`. The driver
+cannot write that file when the directory belongs to another user. It then
+starts a brand-new thread for every turn.
+
+Nothing reports this. The chat works. The reply arrives. The agent has no memory
+of the turn before it. On the measured box that directory was `root:root`, mode
+`0755`, so the service user could read it and could not write it.
+
+#### 2. The parent directory must be traversable
+
+`stateDir()` prefers `$DFLOS_HOME/.memory/ui`, and it falls back to
+`~/.dflos-ui`. A parent directory with mode `0700` blocks the preferred path,
+even when `.memory/ui` itself has the correct owner. On the measured box
+`.memory` was `drwx------ root:root`.
+
+The fallback follows the HOME of the process, so it also moves the transcripts
+when you change `User=`. The files are safe. The UI reads a different directory,
+and the session list looks empty.
+
+The bridge now names its state directory in the start log, and it warns when it
+uses the fallback:
+
+```
+[dflos-ui] state: /home/dflos-ui/.dflos-ui (FALLBACK)
+[dflos-ui] WARNING: /opt/dflos/.memory/ui is not usable (EACCES: permission denied, mkdir ...).
+```
+
+#### 3. Two bridges must not share one `CODEX_HOME`
+
+This trap applies to the `codex` lane. codex rewrites `auth.json` inside
+`CODEX_HOME` on each token refresh, and it writes that file as the user that
+runs the refresh. Two bridges that run as two different users against one
+`CODEX_HOME` therefore take the file from each other. The first refresh after
+the install locks the other user out.
+
+**Say it plainly: a shared `CODEX_HOME` looks correct on day one.** The token in
+the file is still valid, and both bridges answer. The failure arrives hours
+later, and it looks like an unrelated outage.
+
+Two safe choices exist. Give the web bridge its own `CODEX_HOME`, and log in
+once inside it. Or run both bridges as the same user.
+
+#### The install-time checklist
+
+```bash
+SERVICE_USER=dflos-ui
+
+# 1. The bridge writes its own transcripts here.
+sudo install -d -o "$SERVICE_USER" -g "$SERVICE_USER" /opt/dflos/.memory/ui
+
+# 2. The harness driver persists one thread file per session key here.
+sudo install -d -o "$SERVICE_USER" -g "$SERVICE_USER" \
+  /opt/dflos/.memory/harness/codex-threads
+
+# 3. The service user must walk THROUGH the parent of both directories.
+sudo chgrp "$SERVICE_USER" /opt/dflos/.memory
+sudo chmod g+rx /opt/dflos/.memory
+```
+
+Prove each one as the service user, and not as `root`. `root` passes every
+permission check, so a check as `root` proves nothing:
+
+```bash
+sudo -u dflos-ui test -w /opt/dflos/.memory/ui && echo "ui ok"
+sudo -u dflos-ui test -w /opt/dflos/.memory/harness/codex-threads && echo "threads ok"
+```
+
+Then keep `User=` stable in the unit file.
 
 ### The lane: which LLM answers
 
@@ -312,23 +432,23 @@ the box.
 
 Never publish this bridge without authentication in front of it.
 
-### The state directory can move under you
+### Measured on a real install
 
-`stateDir()` prefers `$DFLOS_HOME/.memory/ui`. It falls back to `~/.dflos-ui`
-when that directory is not writable. The fallback is silent and the bridge
-starts normally.
+These lines record the first production install of this template. They are
+confirmations, and not instructions.
 
-The fallback follows the HOME of the process. So a change of service user moves
-the transcript directory, and the old sessions vanish from the session list. The
-files are safe. The UI reads a different directory.
-
-Give the service user write access at install time:
-
-```bash
-sudo install -d -o dflos-ui -g dflos-ui /opt/dflos/.memory/ui
-```
-
-Then keep `User=` stable in the unit file.
+- **The compiled path works end to end.** `npm ci`, `npm run build`,
+  `npm ci --omit=dev`, `npm start`, and then a real agent turn through the
+  harness driver.
+- **The `Host` allowlist works behind a real proxy.** A reverse proxy and a
+  Cloudflare Tunnel both forward the public name. The correct `Host` answers
+  `200`. A wrong `Host` answers `403`.
+- **A 4 GB box builds the SPA with no OOM kill.** The peak left about 2.2 GB
+  free. Below 4 GB, build on another machine and copy `dist/` and
+  `dist-server/`.
+- **The config file selected the lane.** That box sets `DFLOS_LLM_DRIVER`
+  nowhere. Step 3 of the resolution read `llm_provider.driver` and it selected
+  `codex.py`.
 
 ---
 
@@ -354,6 +474,7 @@ shared/protocol.ts   wire contract, single source of truth for both sides
 server/              the bridge: harness spawn, sessions, pty, origin guards
 src/                 the SPA (atoms / molecules / organisms / pages)
 deploy/              reference systemd unit and the install steps
+scripts/             check-install.mjs, the post-install assertion (npm run doctor)
 dist/                build output: the SPA          (git-ignored)
 dist-server/         build output: the bridge       (git-ignored)
 ```
@@ -367,4 +488,8 @@ of life, and 20.19 is the floor that the next major of Vite requires. The
 measured DFLOS box runs Node 24, and CI runs the Node 20 line, so both sit above
 that floor.
 
-`npm run verify` runs lint, typecheck, tests and build.
+`npm run verify` runs lint, typecheck, tests and build. It checks the source.
+
+`npm run doctor` checks the box: the Node version, `python3`, `tmux`, and
+whether `node-pty` and `esbuild` really load. Run it on a real install, after
+each `npm ci`.

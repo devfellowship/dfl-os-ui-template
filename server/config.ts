@@ -37,23 +37,49 @@ export function isLoopback(host: string): boolean {
   return LOOPBACK.has(host);
 }
 
+export interface ResolvedStateDir {
+  dir: string;
+  /** True when the preferred directory was unusable and HOME took over. */
+  fallback: boolean;
+  /** Why the preferred directory was rejected. Null when it was accepted. */
+  reason: string | null;
+  /** The directory that was tried first, for the warning text. */
+  preferred: string;
+}
+
 /**
  * Where this bridge keeps its own transcripts. The harness driver keeps its
  * own continuity state (codex thread ids, openrouter turn memory) elsewhere
  * under the same tree and owns it — these files are for rendering the UI only,
  * and deleting them never corrupts a live agent session.
+ *
+ * The fallback exists so a dev box with no write access to $DFLOS_HOME still
+ * runs. On a real install it is almost always a defect: a service user that
+ * cannot reach $DFLOS_HOME/.memory writes its transcripts to its own HOME, and
+ * the session list looks empty instead of broken. A mode of 0700 on the PARENT
+ * is enough to trigger it, even when .memory/ui itself has the right owner. So
+ * the caller gets the reason and index.ts prints it at start.
  */
-export function stateDir(): string {
-  const preferred = path.join(DFLOS_HOME, '.memory', 'ui');
+export function resolveStateDir(home: string = DFLOS_HOME): ResolvedStateDir {
+  const preferred = path.join(home, '.memory', 'ui');
   try {
     fs.mkdirSync(preferred, { recursive: true });
     fs.accessSync(preferred, fs.constants.W_OK);
-    return preferred;
-  } catch {
+    return { dir: preferred, fallback: false, reason: null, preferred };
+  } catch (err) {
     const fallback = path.join(os.homedir(), '.dflos-ui');
     fs.mkdirSync(fallback, { recursive: true });
-    return fallback;
+    return {
+      dir: fallback,
+      fallback: true,
+      reason: err instanceof Error ? err.message : String(err),
+      preferred,
+    };
   }
+}
+
+export function stateDir(): string {
+  return resolveStateDir().dir;
 }
 
 export interface ResolvedHarness {
@@ -87,7 +113,7 @@ export function laneFromDriverName(value: string): string | null {
  * point of this template is that a fork installs three runtime packages, and
  * one config key does not justify a parser.
  *
- * Two traps in the real file, both observed on amb-hq (2026-08-26):
+ * Two traps in the real file, both observed on a real DFLOS box (2026-08-26):
  *   1. The `harness:` block ALSO has a `driver:` key, and it comes first. So
  *      the scan must stay inside the `llm_provider:` block.
  *   2. That block documents its alternatives in comments, and those comments
@@ -143,9 +169,10 @@ export function configuredLane(home: string = DFLOS_HOME): string | null {
  *   3. llm_provider.driver in $DFLOS_HOME/dflos.config.yaml.
  *   4. The filesystem probe.
  *
- * Step 3 is what a real install needs. amb-hq declares `codex-subscription` in
- * the config file and sets DFLOS_LLM_DRIVER nowhere, so the probe alone picked
- * the openrouter lane and answered every turn from the wrong provider.
+ * Step 3 is what a real install needs. The measured box declares
+ * `codex-subscription` in the config file and sets DFLOS_LLM_DRIVER nowhere, so
+ * the probe alone picked the openrouter lane and answered every turn from the
+ * wrong provider.
  */
 export function resolveHarness(home: string = DFLOS_HOME): ResolvedHarness {
   const explicit = env('DFLOS_HARNESS_CMD');

@@ -27,6 +27,14 @@ endpoint, a streaming socket or a long-lived agent process is wrong.
   the probe on anything unknown. Never add a YAML parser for one key.
 - Keep the terminal optional: node-pty is an optional native dependency and a
   missing build must degrade to a disabled panel, never crash the chat bridge.
+- **A degradation must be visible.** This bridge degrades instead of failing in
+  several places, and every one of them cost hours on the first real install.
+  The start log names the harness lane, the terminal state and the state
+  directory. A new fallback gets a line there, and a warning when the fallback
+  means a broken install.
+- `scripts/check-install.mjs` stays plain ESM with no dependency. An installer
+  runs it before the build and after `npm ci --omit=dev`, so it must not need
+  `tsx`, a devDependency or a compiled tree.
 
 ## Security (non-negotiable)
 
