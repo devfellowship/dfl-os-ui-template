@@ -58,7 +58,8 @@ export function attach(wss: WebSocketServer): void {
   });
 }
 
-async function handle(ws: WebSocket, terms: Map<string, Pty>, msg: ClientMsg): Promise<void> {
+/** Exported for the wire tests: a silent branch here is invisible to the UI. */
+export async function handle(ws: WebSocket, terms: Map<string, Pty>, msg: ClientMsg): Promise<void> {
   switch (msg.t) {
     case 'hello': {
       const { cmd, driver } = resolveHarness();
@@ -100,7 +101,25 @@ async function handle(ws: WebSocket, terms: Map<string, Pty>, msg: ClientMsg): P
       return;
 
     case 'term-open': {
-      if (!isValidTermId(msg.termId) || terms.has(msg.termId)) return;
+      // A refusal the client cannot see is the same thing as a hang. Both
+      // rejections below used to be a bare `return`, so the panel waited for a
+      // frame that never came, and the server logged nothing (2026-08-26).
+      // `term-exit` is the frame the panel already renders, so it is the right
+      // channel for a refusal.
+      if (!isValidTermId(msg.termId)) {
+        const id = String(msg.termId);
+        console.warn(`[dflos-ui] term-open rejected: bad terminal id (${id.length} chars)`);
+        send(ws, { t: 'term-exit', termId: id, reason: 'Rejected terminal id.' });
+        return;
+      }
+      if (terms.has(msg.termId)) {
+        send(ws, {
+          t: 'term-exit',
+          termId: msg.termId,
+          reason: 'This terminal id is already open on this connection.',
+        });
+        return;
+      }
       const pty = await openPty(msg.termId, msg.cols, msg.rows);
       if (!pty) {
         send(ws, { t: 'term-exit', termId: msg.termId, reason: 'Terminal unavailable on this host.' });
@@ -116,6 +135,10 @@ async function handle(ws: WebSocket, terms: Map<string, Pty>, msg: ClientMsg): P
       return;
     }
 
+    // These three stay silent on an unknown id, and that is deliberate. The id
+    // is unknown only after the terminal already exited, and the client already
+    // has the `term-exit` frame that says so. One answer per keystroke would be
+    // a storm with no new information in it.
     case 'term-input':
       terms.get(msg.termId)?.write(msg.data);
       return;
@@ -134,7 +157,10 @@ async function handle(ws: WebSocket, terms: Map<string, Pty>, msg: ClientMsg): P
 
 async function turn(ws: WebSocket, sessionId: string, text: string): Promise<void> {
   const trimmed = typeof text === 'string' ? text.trim() : '';
-  if (!trimmed) return;
+  if (!trimmed) {
+    send(ws, { t: 'error', message: 'Empty message.' });
+    return;
+  }
   if (!sessions.exists(sessionId)) {
     send(ws, { t: 'error', message: 'Unknown session.' });
     return;

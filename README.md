@@ -450,6 +450,21 @@ confirmations, and not instructions.
   nowhere. Step 3 of the resolution read `llm_provider.driver` and it selected
   `codex.py`.
 
+**One defect survived every check that a shell can do.** The terminal panel
+never opened, for anybody. The SPA mints a 36-character `crypto.randomUUID()`,
+and the server accepted 32 characters. It then refused the request with a bare
+`return`, so the panel waited for a frame that never arrived.
+
+Every diagnostic said the terminal was healthy. The start log said
+`terminal: on`. `node-pty` loaded. `tmux` ran. A pty spawned correctly when a
+script called it directly. The defect lived between the two sides of the wire
+contract, and only a real browser session showed it.
+
+The fix is in this template: the bound now fits the id the client mints, and
+both refusals answer with a `term-exit` frame that the panel renders. The
+lesson survives the fix. **Make the last step of an install a browser step.**
+Open the page, send one message, and type one command in the terminal panel.
+
 ---
 
 ## What was deliberately left out

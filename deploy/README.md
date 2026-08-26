@@ -109,9 +109,14 @@ reason. The fourth line names the transcript directory. A `(FALLBACK)` suffix
 plus a `WARNING` means the service user cannot reach `$DFLOS_HOME/.memory`, so
 the session list starts empty. Fix the ownership, then restart.
 
-Then send one message in the UI, and send a second one that depends on the
-first. A reply that ignores the first message means the driver cannot write to
-`$DFLOS_HOME/.memory/harness/codex-threads`.
+A green start log is not a working install. Finish in a browser, because the
+two defects below are invisible to every check a shell can run:
+
+1. Send one message, then send a second one that depends on the first. A reply
+   that ignores the first message means the driver cannot write to
+   `$DFLOS_HOME/.memory/harness/codex-threads`.
+2. Open the terminal panel and type one command. A panel that stays on
+   `opening` means the server refused the request from the client.
 
 ## Update
 
