@@ -1,0 +1,46 @@
+# dfl-os-ui-template
+
+Minimal web UI for a DFLOS box: sessions, chat, terminal. No auth, no telemetry.
+Read `README.md` for the architecture before changing anything under `server/`.
+
+## The one thing to understand first
+
+This is a **channel bridge**, not a client of some DFLOS API — there is no such
+API. The harness contract is a blocking CLI turn that prints the whole reply to
+stdout (`dfl-os-installer/drivers/harness.md`). Anything that assumes an HTTP
+endpoint, a streaming socket or a long-lived agent process is wrong.
+
+## Rules
+
+- `shared/protocol.ts` is the single source of truth for the wire format. Both
+  sides import it; never redeclare a message shape locally.
+- Adding a `ServerMsg` variant is additive. Changing or removing one is a break
+  for every fork of this template — bump `PROTOCOL_VERSION` if you must.
+- The outer turn timeout must stay **above** the driver's own
+  `DFLOS_HARNESS_TIMEOUT`, or the wrapper kills productive turns before the
+  driver can classify its own failure.
+- Session keys stay prefixed `web-`. Never reuse a key across channels.
+- Keep the terminal optional: node-pty is an optional native dependency and a
+  missing build must degrade to a disabled panel, never crash the chat bridge.
+
+## Security (non-negotiable)
+
+No auth + a spawned shell means the guards *are* the security model:
+
+- Loopback bind by default; `DFLOS_UI_ALLOW_REMOTE=1` is the only way off it.
+- WebSocket Origin allowlist and Host pinning. Do not relax either to "make it
+  work" behind a proxy — add the proxy's origin to `DFLOS_UI_ALLOWED_ORIGINS`.
+- Validate every client-supplied id against the shape the server mints. Ids
+  reach the filesystem and the harness session key.
+- All configuration is server-side. Never introduce a `VITE_`-prefixed variable
+  for anything sensitive: it is public in the bundle.
+
+## Conventions
+
+- Atomic design under `src/components/{atoms,molecules,organisms,pages}`.
+- kebab-case filenames, PascalCase components, one component per file, ≤150 lines.
+- Logic in `src/hooks/use-*.ts`; pure functions in `src/utils/*.ts` with a
+  `.test.ts` alongside; static values in `src/consts/`; domain types in
+  `src/types/`.
+- English everywhere. No comments except a non-obvious *why*.
+- `npm run verify` must be green before a PR.

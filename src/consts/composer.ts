@@ -1,0 +1,1 @@
+export const COMPOSER_MAX_HEIGHT_PX = 200;
