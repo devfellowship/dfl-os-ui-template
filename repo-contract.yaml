@@ -1,0 +1,26 @@
+schema: v1
+name: dfl-os-ui-template
+kind: template
+description: Minimal web UI for a DFLOS box — sessions, chat and terminal, no auth, no telemetry
+team: dfl
+visibility: public
+
+stack:
+  runtime: node
+  framework: react
+  bundler: vite
+  css: tailwindcss@4
+  language: typescript
+
+governance:
+  ci: devfellowship/dfl-ci/.github/workflows/ci.yml@main
+  renovate: github>devfellowship/dfl-hq:renovate-config
+  eslint: eslint.config.js
+
+integrates:
+  # This repo is a channel bridge for DFLOS, the same shape as the telegram and
+  # whatsapp bridges: it wraps the harness driver CLI rather than calling any
+  # DFLOS network API, because DFLOS does not expose one.
+  - repo: devfellowship/dfl-os-installer
+    via: modules/harness/drivers/*.py
+    contract: drivers/harness.md
