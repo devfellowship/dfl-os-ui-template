@@ -5,11 +5,11 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { ALLOW_REMOTE, HOST, PORT, isLoopback, resolveHarness } from './config.js';
 import { isAllowedHost, isAllowedOrigin } from './origin.js';
-import { resolveStatic } from './static-path.js';
+import { resolveDistRoot, resolveStatic } from './static-path.js';
 import { terminalStatus } from './terminals.js';
 import { MAX_FRAME_BYTES, attach } from './ws.js';
 
-const DIST = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
+const DIST = resolveDistRoot(path.dirname(fileURLToPath(import.meta.url)));
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -25,7 +25,9 @@ function guardBind(): void {
   console.error(
     `[dflos-ui] refusing to bind ${HOST}: this bridge has no authentication and exposes a shell.\n` +
       `           Reach it over an SSH tunnel (ssh -L ${PORT}:127.0.0.1:${PORT} <box>), or put it behind\n` +
-      `           an authenticating reverse proxy and set DFLOS_UI_ALLOW_REMOTE=1 to acknowledge.`,
+      `           an authenticating reverse proxy and set DFLOS_UI_ALLOW_REMOTE=1 to acknowledge.\n` +
+      `           A same-box proxy needs neither: keep the loopback bind and name the public\n` +
+      `           Host in DFLOS_UI_ALLOWED_HOSTS instead.`,
   );
   process.exit(1);
 }

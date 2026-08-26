@@ -1,10 +1,25 @@
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 
-function extra(): string[] {
-  return (process.env.DFLOS_UI_ALLOWED_ORIGINS ?? '')
+function list(name: string): string[] {
+  return (process.env[name] ?? '')
     .split(',')
-    .map((o) => o.trim())
+    .map((entry) => entry.trim())
     .filter(Boolean);
+}
+
+/**
+ * Splits a Host header value into a hostname and an optional port.
+ *
+ * A bare IPv6 literal (`::1`) is all colons and no port, while a bracketed one
+ * (`[::1]:7801`) carries both. A single `replace(/:\d+$/, '')` cannot tell the
+ * two apart and turns `::1` into `::`, so the bracket form is matched first.
+ */
+function split(value: string): { hostname: string; port: string | null } {
+  const bracketed = /^(\[[^\]]*\])(?::(\d+))?$/.exec(value);
+  if (bracketed) return { hostname: bracketed[1], port: bracketed[2] ?? null };
+  const named = /^([^:]+):(\d+)$/.exec(value);
+  if (named) return { hostname: named[1], port: named[2] };
+  return { hostname: value, port: null };
 }
 
 /**
@@ -20,7 +35,7 @@ function extra(): string[] {
  */
 export function isAllowedOrigin(origin: string | undefined): boolean {
   if (!origin) return true;
-  if (extra().includes(origin)) return true;
+  if (list('DFLOS_UI_ALLOWED_ORIGINS').includes(origin)) return true;
   try {
     const url = new URL(origin);
     return LOOPBACK_HOSTNAMES.has(url.hostname);
@@ -32,11 +47,26 @@ export function isAllowedOrigin(origin: string | undefined): boolean {
 /**
  * Blocks DNS rebinding: an attacker-controlled name that resolves to 127.0.0.1
  * carries an attacker Origin but also an attacker Host, so pinning Host to a
- * loopback literal closes the path that the Origin check alone leaves open.
+ * known name closes the path that the Origin check alone leaves open.
+ *
+ * DFLOS_UI_ALLOW_REMOTE deliberately has NO effect here. It used to grant every
+ * Host, which fused two unrelated decisions into one switch: "may the socket
+ * bind off loopback" and "which names may address this server". A same-box
+ * reverse proxy needs the second and must never get the first. Splitting them
+ * lets the bridge answer a public name while it still binds 127.0.0.1 only, and
+ * it keeps the rebinding guard armed for every Host the operator did not name.
+ *
+ * An allowlist entry with a port pins that port. An entry without a port
+ * accepts any port, because a proxy usually forwards the public Host verbatim.
  */
 export function isAllowedHost(host: string | undefined): boolean {
   if (!host) return false;
-  if (process.env.DFLOS_UI_ALLOW_REMOTE === '1') return true;
-  const hostname = host.replace(/:\d+$/, '');
-  return LOOPBACK_HOSTNAMES.has(hostname);
+  const candidate = split(host.trim().toLowerCase());
+  if (LOOPBACK_HOSTNAMES.has(candidate.hostname)) return true;
+
+  return list('DFLOS_UI_ALLOWED_HOSTS').some((entry) => {
+    const allowed = split(entry.toLowerCase());
+    if (allowed.hostname !== candidate.hostname) return false;
+    return allowed.port === null || allowed.port === candidate.port;
+  });
 }

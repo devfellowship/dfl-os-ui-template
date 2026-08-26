@@ -20,6 +20,11 @@ endpoint, a streaming socket or a long-lived agent process is wrong.
   `DFLOS_HARNESS_TIMEOUT`, or the wrapper kills productive turns before the
   driver can classify its own failure.
 - Session keys stay prefixed `web-`. Never reuse a key across channels.
+- `npm start` runs compiled JavaScript, never `tsx`. `tsx` is a devDependency
+  and a production box installs with `npm ci --omit=dev`.
+- The lane resolution reads `llm_provider.driver` from `dflos.config.yaml`. Keep
+  it dependency-free: strip comments, stay inside the block, and fall through to
+  the probe on anything unknown. Never add a YAML parser for one key.
 - Keep the terminal optional: node-pty is an optional native dependency and a
   missing build must degrade to a disabled panel, never crash the chat bridge.
 
@@ -28,8 +33,12 @@ endpoint, a streaming socket or a long-lived agent process is wrong.
 No auth + a spawned shell means the guards *are* the security model:
 
 - Loopback bind by default; `DFLOS_UI_ALLOW_REMOTE=1` is the only way off it.
+  That variable governs the **bind only**. It must never grant a Host again: it
+  used to, and one switch answering two questions forced an operator to disable
+  the rebinding guard for every name to make one name work.
 - WebSocket Origin allowlist and Host pinning. Do not relax either to "make it
-  work" behind a proxy — add the proxy's origin to `DFLOS_UI_ALLOWED_ORIGINS`.
+  work" behind a proxy — add the proxy's origin to `DFLOS_UI_ALLOWED_ORIGINS`
+  and its public name to `DFLOS_UI_ALLOWED_HOSTS`.
 - Validate every client-supplied id against the shape the server mints. Ids
   reach the filesystem and the harness session key.
 - All configuration is server-side. Never introduce a `VITE_`-prefixed variable
