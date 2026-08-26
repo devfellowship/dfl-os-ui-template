@@ -1,0 +1,57 @@
+# Reference unit for the DFLOS web UI bridge.
+#
+# This file is GENERIC. Every path below is a placeholder. Edit them, or copy
+# the file and edit the copy. See deploy/README.md for the steps.
+#
+# It is modelled on the dflos-whatsapp.service unit that ships beside the other
+# channel bridges, so a box that already runs one gets the same shape here.
+
+[Unit]
+Description=DFLOS web UI bridge (sessions, chat, terminal)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+
+# The service runs as a NAMED user. It never runs as root.
+#
+# The terminal panel spawns a login shell AS THIS USER. That shell has every
+# permission this user has. So the user you name here IS the blast radius of
+# the terminal panel. Give it only the access the operator needs.
+#
+# The user also owns the transcripts. stateDir() writes to
+# $DFLOS_HOME/.memory/ui when that directory is writable, and it falls back to
+# ~/.dflos-ui when it is not. A change of User= therefore moves the transcript
+# directory, and the old sessions disappear from the UI. Keep the user stable,
+# or give it write access to $DFLOS_HOME/.memory/ui.
+User=dflos-ui
+Group=dflos-ui
+
+WorkingDirectory=/opt/dflos-ui
+
+# All configuration lives in this file. Copy .env.example to it and edit.
+# It holds no secret today, but it is read at start only: a value you change
+# here takes effect on the next `systemctl restart`, not before.
+EnvironmentFile=/etc/dflos-ui/dflos-ui.env
+
+# Root of the DFLOS install this bridge talks to. The bridge reads
+# $DFLOS_HOME/dflos.config.yaml to select the LLM lane.
+Environment=DFLOS_HOME=/opt/dflos
+
+# The compiled entrypoint. `npm run build` writes it. Do NOT use `npm start`
+# here: an extra npm process adds a signal hop between systemd and the server.
+ExecStart=/usr/bin/node /opt/dflos-ui/dist-server/server/index.js
+
+Restart=on-failure
+RestartSec=5
+
+# KillMode=mixed, NOT the default control-group. On stop, SIGTERM must reach
+# only the bridge. A harness driver that is already mid-turn then keeps running
+# for the shutdown grace and can still return a real answer. The default kills
+# the whole cgroup at once.
+KillMode=mixed
+TimeoutStopSec=45
+
+[Install]
+WantedBy=multi-user.target

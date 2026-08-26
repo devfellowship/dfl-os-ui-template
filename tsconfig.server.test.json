@@ -1,0 +1,16 @@
+{
+  // Typecheck-only companion. `tsconfig.server.json` emits the runtime tree and
+  // therefore excludes the tests, so without this file the server tests would
+  // never be typechecked at all.
+  "extends": "./tsconfig.server.json",
+  "compilerOptions": {
+    "types": ["node", "vitest/globals"],
+    "noEmit": true,
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.server.test.tsbuildinfo"
+  },
+  "include": ["server", "shared"],
+  "exclude": []
+}

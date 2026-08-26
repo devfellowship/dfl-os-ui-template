@@ -61,21 +61,101 @@ export interface ResolvedHarness {
   driver: string | null;
 }
 
+/** The lanes this bridge can spawn, in the order the probe walks them. */
+const LANES = ['openrouter', 'codex'];
+
+export const CONFIG_FILENAME = 'dflos.config.yaml';
+
 /**
- * Mirrors the resolution the telegram/whatsapp bridges do: an explicit
- * DFLOS_HARNESS_CMD wins, otherwise probe the installed layout. Lane order
- * follows DFLOS_LLM_DRIVER when set so a box configured for codex is never
- * silently answered by the openrouter lane.
+ * Maps a configured provider name onto a lane this bridge can spawn.
+ *
+ * DFLOS spells the subscription lanes `codex-subscription` and
+ * `claude-code-subscription`: the suffix selects the AUTH mode, not the driver
+ * file, and the driver file is `codex.py`. So the suffix is dropped before the
+ * match. A name with no lane here (`claude-code`) returns null and the caller
+ * falls back to the filesystem probe.
  */
-export function resolveHarness(): ResolvedHarness {
+export function laneFromDriverName(value: string): string | null {
+  const lane = value.trim().toLowerCase().replace(/-subscription$/, '');
+  return LANES.includes(lane) ? lane : null;
+}
+
+/**
+ * Reads `llm_provider.driver` out of a dflos.config.yaml body.
+ *
+ * This is a deliberate 20-line reader and NOT a YAML dependency. The whole
+ * point of this template is that a fork installs three runtime packages, and
+ * one config key does not justify a parser.
+ *
+ * Two traps in the real file, both observed on amb-hq (2026-08-26):
+ *   1. The `harness:` block ALSO has a `driver:` key, and it comes first. So
+ *      the scan must stay inside the `llm_provider:` block.
+ *   2. That block documents its alternatives in comments, and those comments
+ *      contain the literal text `driver: claude-code-subscription` ABOVE the
+ *      real key. So every line is stripped of its comment BEFORE the match.
+ */
+export function parseConfiguredLane(body: string): string | null {
+  let inside = false;
+  let depth: number | null = null;
+
+  for (const raw of body.split(/\r?\n/)) {
+    const line = raw.split('#')[0].replace(/\s+$/, '');
+    if (!line) continue;
+
+    const indent = line.length - line.trimStart().length;
+    if (indent === 0) {
+      inside = /^llm_provider\s*:/.test(line);
+      depth = null;
+      continue;
+    }
+    if (!inside) continue;
+
+    // The first key inside the block fixes the depth of a direct child, so the
+    // reader works with 2-space and 4-space files alike. `options:` nests one
+    // level deeper and is skipped by the same rule.
+    if (depth === null) depth = indent;
+    if (indent !== depth) continue;
+
+    const match = /^driver\s*:\s*(.+)$/.exec(line.trimStart());
+    if (match) return laneFromDriverName(match[1].replace(/^["']|["']$/g, ''));
+  }
+  return null;
+}
+
+/**
+ * The lane the installed DFLOS profile declares, or null when the file is
+ * absent, unreadable or names a lane this bridge cannot spawn. A missing config
+ * is normal on a dev box, so it must never throw.
+ */
+export function configuredLane(home: string = DFLOS_HOME): string | null {
+  try {
+    return parseConfiguredLane(fs.readFileSync(path.join(home, CONFIG_FILENAME), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Mirrors the resolution the telegram/whatsapp bridges do, with one addition.
+ * Precedence, highest first:
+ *   1. DFLOS_HARNESS_CMD  — an explicit driver path.
+ *   2. DFLOS_LLM_DRIVER   — an explicit lane.
+ *   3. llm_provider.driver in $DFLOS_HOME/dflos.config.yaml.
+ *   4. The filesystem probe.
+ *
+ * Step 3 is what a real install needs. amb-hq declares `codex-subscription` in
+ * the config file and sets DFLOS_LLM_DRIVER nowhere, so the probe alone picked
+ * the openrouter lane and answered every turn from the wrong provider.
+ */
+export function resolveHarness(home: string = DFLOS_HOME): ResolvedHarness {
   const explicit = env('DFLOS_HARNESS_CMD');
   if (explicit) {
     return { cmd: explicit, driver: laneOf(explicit) };
   }
 
-  const lane = env('DFLOS_LLM_DRIVER');
-  const lanes = lane.includes('codex') ? ['codex', 'openrouter'] : ['openrouter', 'codex'];
-  const roots = [path.join(DFLOS_HOME, 'modules', 'harness', 'drivers'), '/opt/dflos/modules/harness/drivers'];
+  const preferred = laneFromDriverName(env('DFLOS_LLM_DRIVER')) ?? configuredLane(home);
+  const lanes = preferred ? [preferred, ...LANES.filter((l) => l !== preferred)] : LANES;
+  const roots = [path.join(home, 'modules', 'harness', 'drivers'), '/opt/dflos/modules/harness/drivers'];
 
   for (const driver of lanes) {
     for (const root of roots) {

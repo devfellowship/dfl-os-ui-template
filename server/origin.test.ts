@@ -42,17 +42,61 @@ describe('isAllowedHost', () => {
     expect(isAllowedHost(undefined)).toBe(false);
   });
 
-  it('accepts loopback with or without a port', () => {
+  it('always accepts loopback, with or without a port', () => {
     expect(isAllowedHost('127.0.0.1:7801')).toBe(true);
     expect(isAllowedHost('localhost')).toBe(true);
+    expect(isAllowedHost('[::1]:7801')).toBe(true);
+    expect(isAllowedHost('::1')).toBe(true);
   });
 
   it('blocks a rebound DNS name pointing at loopback', () => {
     expect(isAllowedHost('rebind.evil.example:7801')).toBe(false);
   });
 
-  it('stands down once the operator opts into remote binding', () => {
+  it('accepts a host named in the allowlist', () => {
+    vi.stubEnv('DFLOS_UI_ALLOWED_HOSTS', 'dflos.example.com, ui.example.org');
+    expect(isAllowedHost('dflos.example.com')).toBe(true);
+    expect(isAllowedHost('ui.example.org')).toBe(true);
+  });
+
+  it('rejects a host the operator did not name', () => {
+    vi.stubEnv('DFLOS_UI_ALLOWED_HOSTS', 'dflos.example.com');
+    expect(isAllowedHost('other.example.com')).toBe(false);
+    expect(isAllowedHost('dflos.example.com.evil.example')).toBe(false);
+  });
+
+  it('accepts any port for an allowlist entry that names no port', () => {
+    vi.stubEnv('DFLOS_UI_ALLOWED_HOSTS', 'dflos.example.com');
+    expect(isAllowedHost('dflos.example.com:443')).toBe(true);
+    expect(isAllowedHost('dflos.example.com:7801')).toBe(true);
+  });
+
+  it('pins the port when the allowlist entry names one', () => {
+    vi.stubEnv('DFLOS_UI_ALLOWED_HOSTS', 'dflos.example.com:443');
+    expect(isAllowedHost('dflos.example.com:443')).toBe(true);
+    expect(isAllowedHost('dflos.example.com:7801')).toBe(false);
+    expect(isAllowedHost('dflos.example.com')).toBe(false);
+  });
+
+  it('compares the hostname case-insensitively, as HTTP does', () => {
+    vi.stubEnv('DFLOS_UI_ALLOWED_HOSTS', 'DFLOS.Example.COM');
+    expect(isAllowedHost('dflos.example.com')).toBe(true);
+  });
+
+  // BREAKING CHANGE, 0.1.0 -> next. ALLOW_REMOTE used to return true for every
+  // Host. That disabled the DNS-rebinding guard for the whole server the moment
+  // an operator opted into a non-loopback bind, so the two concerns are now
+  // separate: ALLOW_REMOTE governs the bind, DFLOS_UI_ALLOWED_HOSTS governs the
+  // Host. Migration is one line: DFLOS_UI_ALLOWED_HOSTS=<your public host>.
+  it('does NOT grant a public host just because remote binding is allowed', () => {
     vi.stubEnv('DFLOS_UI_ALLOW_REMOTE', '1');
+    expect(isAllowedHost('dflos.example.com')).toBe(false);
+    expect(isAllowedHost('127.0.0.1:7801')).toBe(true);
+  });
+
+  it('keeps the two switches independent', () => {
+    vi.stubEnv('DFLOS_UI_ALLOW_REMOTE', '0');
+    vi.stubEnv('DFLOS_UI_ALLOWED_HOSTS', 'dflos.example.com');
     expect(isAllowedHost('dflos.example.com')).toBe(true);
   });
 });

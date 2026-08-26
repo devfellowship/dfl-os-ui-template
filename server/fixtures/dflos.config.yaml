@@ -1,0 +1,44 @@
+# Fixture. It mirrors the shape of a REAL /opt/dflos/dflos.config.yaml as read
+# from the amb-hq box on 2026-08-26, trimmed to the blocks the reader walks.
+# Two traps are reproduced on purpose and both are load-bearing:
+#   1. `harness:` carries its own `driver:` key, and it comes FIRST.
+#   2. `llm_provider:` documents its alternatives in comments, and one comment
+#      spells `driver: claude-code-subscription` ABOVE the real key.
+# Do not "tidy" either of them away.
+
+version: 1
+
+harness:
+  enabled: true
+  phase: 1
+  driver: claude-code
+  options:
+    acp_aligned: true
+    claude_md_path: "${DFLOS_HOME}/CLAUDE.md"
+
+llm_provider:
+  enabled: true
+  phase: 1
+  # v1 DEFAULT (E2E-PROVEN) = OpenRouter, the api-key lane.
+  #
+  # The SUBSCRIPTION lane (Claude Code login, NO Anthropic API key) is also
+  # WIRED — set driver: claude-code-subscription + auth_mode: subscription.
+  driver: codex-subscription
+  options:
+    auth_mode: subscription      # api-key (openrouter | codex-subscription) | subscription
+    api_key_ref: "credentials://openrouter/API_KEY"  # unused in subscription mode
+  # alt drivers:
+  #   claude-code-subscription  (auth_mode: subscription — `claude login`)
+  #   codex-subscription        (BOTH auth_mode work — see codex.py:
+  #                                 driver: codex-subscription
+  #                                 options:
+  #                                   auth_mode: api-key
+  #                              )
+
+channels:
+  enabled: true
+  phase: 1
+  drivers:
+    whatsapp:
+      enabled: true
+      phase: 1
